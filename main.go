@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -174,6 +175,8 @@ const indexHTML = `<!DOCTYPE html>
 </html>`
 
 // ProxyEngine manages the lifecycle of the network bridge
+var activeConns atomic.Int32
+
 type ProxyEngine struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -216,6 +219,7 @@ func main() {
 		defer engine.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"running": engine.status,
+		\"connections\": activeConns.Load(),
 			"target":  engine.target,
 			"name":    engine.name,
 		})
@@ -452,6 +456,8 @@ func startTCPProxy(ctx context.Context, listener net.Listener, target string) {
 
 // handleConnection bridges the byte streams between the client and the remote server
 func handleConnection(clientConn net.Conn, target string) {
+	activeConns.Add(1)
+	defer activeConns.Add(-1)
 	defer clientConn.Close()
 	
 	if *verbose {
