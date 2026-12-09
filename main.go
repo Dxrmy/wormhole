@@ -137,8 +137,8 @@ const indexHTML = `<!DOCTYPE html>
             document.getElementById('statusDot').className = running ? 'dot online' : 'dot offline';
             document.getElementById('statusText').innerText = running ? 'Routing Traffic' : 'System Offline';
             document.getElementById('statusText').style.color = running ? 'var(--primary)' : '';
-            if (target) document.getElementById('target').value = target;
-            if (name) document.getElementById('name').value = name;
+            if (running && target) document.getElementById('target').value = target;
+            if (running && name) document.getElementById('name').value = name;
             document.getElementById('target').disabled = running;
             document.getElementById('name').disabled = running;
         }
@@ -193,7 +193,9 @@ func main() {
 			log.Fatal("Headless mode requires a -server IP to be provided.")
 		}
 		log.Println("Starting in Headless Mode...")
-		engine.Start(*targetServer, *serverName)
+		if err := engine.Start(*targetServer, *serverName); err != nil {
+			log.Fatalf("Failed to start proxy: %v", err)
+		}
 		// Block forever so the program doesn't exit
 		select {}
 	}
@@ -303,6 +305,11 @@ func (e *ProxyEngine) Start(target, name string) error {
 		return fmt.Errorf("proxy is already running")
 	}
 
+	listener, err := net.Listen("tcp", ":"+*localPort)
+	if err != nil {
+		return fmt.Errorf("failed to bind TCP port %s: %w", *localPort, err)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
 	e.status = true
@@ -310,7 +317,7 @@ func (e *ProxyEngine) Start(target, name string) error {
 	e.name = name
 
 	go startUDPBroadcast(ctx, name, *localPort)
-	go startTCPProxy(ctx, *localPort, target)
+	go startTCPProxy(ctx, listener, target)
 	return nil
 }
 
@@ -421,12 +428,7 @@ func broadcastPacket(conn net.PacketConn, payload []byte) {
 }
 
 // startTCPProxy accepts incoming connections and routes them to the remote server
-func startTCPProxy(ctx context.Context, localPort, target string) {
-	listener, err := net.Listen("tcp", ":"+localPort)
-	if err != nil {
-		log.Printf("TCP Listen Error: %v", err)
-		return
-	}
+func startTCPProxy(ctx context.Context, listener net.Listener, target string) {
 
 	go func() {
 		<-ctx.Done()
